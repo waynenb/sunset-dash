@@ -1,0 +1,1 @@
+{"name":"sunset-dash","private":true,"type":"module","scripts":{"dev":"node serve.js","build":"node build.js"}}

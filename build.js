@@ -1,0 +1,1 @@
+import{mkdirSync,copyFileSync}from'node:fs';mkdirSync('dist',{recursive:true});for(let f of ['index.html','style.css','game.js'])copyFileSync(f,'dist/'+f)
