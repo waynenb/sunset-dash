@@ -71,9 +71,11 @@ function head(g, accent) {
   path(g, accent, 'M18 -41L22 -42L25 -39L24 -35L19 -34L17 -37Z')
   path(g, ink, 'M19 -39L22 -40L23 -37L20 -36Z')
 }
-function scarf(g, t, accent, light) {
+function scarf(g, t, accent, light, velocity = 0, lean = 0, curl = 0) {
   g.save()
   g.translate(13, -30)
+  g.rotate(-lean + Math.max(-0.54, Math.min(0.6, velocity * 0.0012)))
+  g.scale(1 - 0.65 * curl, 1)
   const wave = Math.sin(t) * 4
   const end = Math.sin(t + 2) * 6
   g.transform(1, 0.035 * Math.sin(t), 0, 1, 0, 0)
@@ -92,50 +94,152 @@ function scarf(g, t, accent, light) {
   path(g, accent, 'M4 -32L10 -36L24 -31L32 -30L27 -24L14 -25Z')
   path(g, light, 'M10 -36L24 -32L32 -30L29 -28L16 -32Z')
 }
-function stride(g, phase, front, accent) {
-  const swing = Math.sin(phase)
-  const lift = Math.max(0, Math.cos(phase))
-  const kneeX = 14 * swing + 6,
-    kneeY = 19 - 9 * Math.max(swing, 0)
-  const ankleX = 21 * swing - 4 - 12 * lift,
-    ankleY = 37 - 17 * lift - 6 * Math.abs(swing)
-  const fabric = front ? ink : '#423453'
-  line(g, fabric, 15, 0, 1, kneeX, kneeY)
-  line(g, fabric, 11, kneeX, kneeY, ankleX, ankleY)
-  line(g, accent, 4, ankleX - 4, ankleY - 6, ankleX + 4, ankleY - 5)
-  shoe(g, ankleX, ankleY, 0.8 * lift, accent)
+const tau = 2 * Math.PI
+const mix = (a, b, t) => a + (b - a) * t
+function smooth(t) {
+  t = Math.max(0, Math.min(1, t))
+  return t * t * (3 - 2 * t)
 }
-function swingArm(g, phase, accent) {
-  const swing = Math.sin(phase),
-    ex = 9 - 18 * swing,
-    ey = -10 - 6 * swing * swing
-  line(g, ink, 12, 13, -24, ex, ey)
-  line(g, ink, 9, ex, ey, ex + 11 - 8 * swing, ey - 9 + 12 * swing)
-  line(g, accent, 5, ex + 9 - 8 * swing, ey - 7 + 12 * swing, ex + 11 - 8 * swing, ey - 9 + 12 * swing)
+const blend = (a, b, t) => a.map((v, i) => mix(v, b[i], t))
+
+// One side of the body: ankle relative to hip, shoe pitch, shoulder swing
+// and elbow bend. Angles in radians. The other side is half a cycle ahead.
+const sprint = [
+  [11, 35, -0.05, -1.19, 1.18], // touch down
+  [-4, 31, 0, -0.32, 1.67],
+  [-19, 31, 0.28, 0.66, 1.61], // push off
+  [-34, 14, 1.09, 1.17, 1.32],
+  [-34, -2, 1.58, 1.08, 1.35], // heel recovery
+  [-13, 6, 1.16, 0.41, 2.01],
+  [10, 14, 0.48, -0.72, 1.83], // knee drive
+  [21, 24, 0.04, -1.31, 1.1],
+]
+
+function stride(phase, height, speed) {
+  // Interpolate through each keyframe, including the wrap back to touchdown.
+  const f = phase * sprint.length
+  const i = Math.floor(f),
+    t = f - i
+  const frame = (n) => sprint[(i + n + sprint.length) % sprint.length]
+  const a = frame(-1),
+    b = frame(0),
+    c = frame(1),
+    d = frame(2)
+  const pose = b.map((v, k) => {
+    const tangent = (c[k] - a[k]) * 0.5,
+      next = (d[k] - v) * 0.5
+    return mix(v, c[k], smooth(t)) + t * (1 - t) * ((1 - t) * tangent - t * next)
+  })
+  // Lengthen the stride as the city scrolls faster. The sole follows the
+  // roof through the support phase, even when the hips dip on landing.
+  pose[0] = (pose[0] + 4) * (1 + 0.27 * speed) - 4
+  const contact = Math.min(1, smooth((phase - 0.81) / 0.19) + 1 - smooth((phase - 0.25) / 0.13))
+  const sole = 7 * Math.cos(pose[2]) + Math.max(17 * Math.sin(pose[2]), -6 * Math.sin(pose[2]))
+  pose[1] = mix(pose[1], height - sole, contact)
+  return pose
 }
-export function runner(g, x, y, scale, time, air, second = false, velocity = 0) {
+
+function leg(g, [x, y, pitch], near, accent) {
+  // Solve the knee from two fixed length segments, bending forwards.
+  const distance = Math.max(1, Math.hypot(x, y))
+  const bend = Math.sqrt(Math.max(0, 22 ** 2 - distance ** 2 / 4)) / distance
+  const kx = x / 2 + y * bend,
+    ky = y / 2 - x * bend
+  const cloth = near ? ink : '#45345a'
+  line(g, cloth, 15, 0, 0, kx, ky)
+  line(g, cloth, 11, kx, ky, x, y)
+  line(g, near ? blue : '#675072', 3, 0, -2, kx * 0.83, ky * 0.83 - 2)
+  const dx = (kx - x) * 0.3,
+    dy = (ky - y) * 0.3
+  line(g, accent, 4, x + dx + 0.55 * dy, y + dy - 0.55 * dx, x + dx - 0.55 * dy, y + dy + 0.55 * dx)
+  shoe(g, x, y, pitch, accent)
+}
+
+function arm(g, [, , , swing, bend], near, accent) {
+  const ex = 13 + 21 * Math.sin(swing),
+    ey = -24 + 21 * Math.cos(swing)
+  const wx = ex + 20 * Math.sin(swing + bend),
+    wy = ey + 20 * Math.cos(swing + bend)
+  const cloth = near ? ink : '#30294c'
+  line(g, cloth, 12, 13, -24, ex, ey)
+  line(g, cloth, 9, ex, ey, wx, wy)
+  line(g, accent, 10, mix(ex, wx, 0.63), mix(ey, wy, 0.63), mix(ex, wx, 0.69), mix(ey, wy, 0.69))
+  line(g, ink, 11, mix(ex, wx, 0.94), mix(ey, wy, 0.94), wx, wy)
+  line(g, near ? blue : '#665073', 3, 11, -26, ex, ey - 2)
+}
+
+const takeoff = {
+  jump: [[7, 14, 0.43, -1.23, 1.05], [-29, 26, 1.23, 1.24, 1.33], -0.21],
+  pad: [[10, 11, 0.69, -1.24, 0.75], [-16, 37, 0.74, 1.96, 0.61], -0.43],
+  stomp: [[21, 25, 0.12, -1.47, 0.76], [-28, 2, 1.49, 1.16, 1.15], -0.12],
+}
+const split = [[35, 12, 0.07, -1.61, 0.44], [-41, 11, 1.28, 1.19, 1.21], 0.02]
+const tuck = [[9, 5, 1.22, 0.11, 1.12], [-7, 10, 1.52, 0.38, 1.36], 0.46]
+const descend = [[11, 34, -0.06, -1.05, 1.39], [-27, 17, 1.15, 1.11, 1.23], -0.16]
+
+function transition(from, to, t, reverse = false) {
+  if (reverse) to = [to[1], to[0], to[2]]
+  return [blend(from[0], to[0], t), blend(from[1], to[1], t), mix(from[2], to[2], t)]
+}
+
+export function runner(g, x, feet, motion, clock, velocity, second) {
   const accent = second ? '#00e2cd' : '#ff382e',
     light = second ? '#91ffeb' : '#ff9b33'
-  const phase = time * 15
-  g.save()
-  g.translate(x, y)
-  g.scale(scale, scale)
-  g.lineCap = 'round'
-  if (air) {
-    g.rotate(Math.max(-0.17, Math.min(0.22, velocity * 0.00045)))
-    leap(g, accent)
-    jacket(g, accent)
-    reach(g, accent)
-  } else {
-    stride(g, phase + Math.PI, false, accent)
-    stride(g, phase, true, accent)
-    g.translate(0, -2 * Math.sin(phase) ** 2)
-    swingArm(g, phase + Math.PI, accent)
-    jacket(g, accent)
-    swingArm(g, phase, accent)
+  const { phase, move, at, speed, reverse } = motion
+  const elapsed = clock - at
+  const ground = move === 'run'
+  const bounce = Math.sin(phase * tau * 2)
+  const absorb = ground ? Math.sin(Math.PI * Math.min(1, elapsed / 0.145)) : 0
+  const height = 42.5 - 3.8 * bounce - 5 * absorb
+  let pose = [
+    stride(phase, height, speed),
+    stride((phase + 0.5) % 1, height, speed),
+    0.035 + 0.07 * speed + 0.035 * bounce + 0.25 * absorb,
+  ]
+  let roll = 0,
+    curl = 0
+  if (!ground) {
+    if (move === 'flip') {
+      // Rotate around the tucked center of mass, then extend for landing.
+      roll = tau * smooth(elapsed / 0.52)
+      curl = smooth(elapsed / 0.1) * (1 - smooth((elapsed - 0.37) / 0.15))
+      pose = transition(pose, transition(split, tuck, curl), smooth(elapsed / 0.085), reverse)
+    } else if (move !== 'fall') {
+      const lift = transition(takeoff[move], split, smooth((velocity + 340) / 340))
+      pose = transition(pose, lift, smooth(elapsed / 0.105), reverse)
+    }
+    pose = transition(
+      pose,
+      descend,
+      move === 'fall' ? smooth(elapsed / 0.14) : smooth((velocity - 15) / 315),
+      reverse,
+    )
   }
+  const [near, far, lean] = pose
+  g.save()
+  g.translate(x, feet - (ground ? height : 43) * 0.55)
+  g.scale(0.55, 0.55)
+  g.lineCap = 'round'
+  if (curl > 0) {
+    g.save()
+    g.strokeStyle = light
+    g.globalAlpha = curl * 0.76
+    g.lineWidth = 3
+    g.beginPath()
+    g.arc(0, 0, 49, roll - 2.3, roll - 0.45)
+    g.stroke()
+    g.restore()
+    g.rotate(roll)
+    g.translate(0, 12 * curl)
+  }
+  leg(g, far, false, accent)
+  leg(g, near, true, accent)
+  g.rotate(lean)
+  arm(g, far, false, accent)
+  jacket(g, accent)
+  arm(g, near, true, accent)
   head(g, accent)
-  scarf(g, time * 8, accent, light)
+  scarf(g, clock * 17, accent, light, velocity * smooth(elapsed / 0.1), lean, curl)
   g.restore()
 }
 export function hero(g, x, y, size, time) {
@@ -152,5 +256,14 @@ export function hero(g, x, y, size, time) {
     line(g, i % 3 ? '#fff3ab' : '#ff903a', 1.3 * (1 - progress), dx, dy, dx + length, dy - length * 0.54)
   }
   g.restore()
-  runner(g, x, y + Math.sin(time * 1.9) * s * 1.4, s, time * 0.54, true)
+  g.save()
+  g.translate(x, y + Math.sin(time * 1.9) * s * 1.4)
+  g.scale(s, s)
+  const accent = '#ff382e'
+  leap(g, accent)
+  jacket(g, accent)
+  reach(g, accent)
+  head(g, accent)
+  scarf(g, time * 4.32, accent, '#ff9b33')
+  g.restore()
 }

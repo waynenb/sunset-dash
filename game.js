@@ -192,7 +192,9 @@ function createLane(root, player = 0) {
     notice = '',
     noticeTime = 0
   const chargeMax = 3,
-    tempo = (x) => Math.min(375, 218 + Math.max(0, x) * 0.018),
+    baseSpeed = 218,
+    maxSpeed = 375,
+    tempo = (x) => Math.min(maxSpeed, baseSpeed + Math.max(0, x) * 0.018),
     names = ['01 热身', '02 越障', '03 踩踏', '04 接力'],
     level = (id) => (id < 2 ? 0 : id < 4 ? 1 : id < 8 ? 2 : 3)
   let stage = 0,
@@ -205,6 +207,16 @@ function createLane(root, player = 0) {
       localStorage.sunsetBest = best
     }
     ui()
+  }
+  // Each lane advances its own animation on the same clock as the physics.
+  const freshMotion = () => ({ phase: 0, move: 'run', at: -1, speed: 0, reverse: false })
+  let motion = freshMotion()
+  function animate(move) {
+    // Lead with whichever knee is already driving forward.
+    if (move === 'jump' || move === 'pad') motion.reverse = motion.phase > 0.18 && motion.phase < 0.68
+    if (move === 'stomp') motion.reverse = !motion.reverse
+    motion.move = move
+    motion.at = clock
   }
   let effects = []
   function spark(x, y, color, dust = false) {
@@ -228,6 +240,7 @@ function createLane(root, player = 0) {
       if (v < 0 && old - 44 >= bottom - 0.1 && y - 44 <= bottom) {
         y = bottom + 44
         v = 40
+        animate('fall')
         if (!box.used) {
           box.used = true
           box.at = clock
@@ -253,6 +266,7 @@ function createLane(root, player = 0) {
         stomps++
         y = b.top
         v = -510
+        animate('stomp')
         j = 1
         ground = false
         grace = 0
@@ -371,6 +385,7 @@ function createLane(root, player = 0) {
       if (r.pad !== null && !r.used && ground && d >= r.pad && d <= r.pad + 36 && Math.abs(y - r.z) < 1) {
         r.used = true
         v = -605
+        animate('pad')
         j = 1
         ground = false
         grace = 0
@@ -448,6 +463,7 @@ function createLane(root, player = 0) {
     $('header span').textContent = names[0]
     cause = ''
     effects = []
+    motion = freshMotion()
     clock = stomps = boxes = 0
     energy = pickups = rescues = launches = 0
     noticeTime = 0
@@ -526,6 +542,7 @@ function createLane(root, player = 0) {
     if (!ground && grace <= 0 && j === 0) j = 1
     if (j < 2) {
       spark(d, y, j === 0 ? '#ffb14f' : '#fffa91', true)
+      animate(j === 0 ? 'jump' : 'flip')
       v = j === 0 ? -440 : -385
       ground = false
       grace = 0
@@ -587,6 +604,14 @@ function createLane(root, player = 0) {
         announce('✦ 救援成功')
       }
     }
+    motion.speed = (tempo(d) - baseSpeed) / (maxSpeed - baseSpeed)
+    if (ground) {
+      if (motion.move !== 'run') {
+        animate('run')
+        motion.phase = motion.reverse ? 0.5 : 0
+      }
+      motion.phase = (motion.phase + dt * (3.3 + 1.05 * motion.speed)) % 1
+    } else if (motion.move === 'run') animate('fall')
     if (y > H - base + 75) finish('错过落点')
   }
   function hud() {
@@ -645,7 +670,7 @@ function createLane(root, player = 0) {
     for (const effect of effects) {
       burst(g, px + effect.x - d, base + effect.y, (clock - effect.at) / 0.32, effect.color, effect.dust)
     }
-    runner(g, px, base + y - 24, ground ? 0.565 : 0.52, age, !ground, player === 2, v)
+    runner(g, px, base + y, motion, clock, v, player === 2)
   }
   function frame(dt) {
     if (state === 'run' || state === 'menu') age += dt
