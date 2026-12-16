@@ -16,6 +16,16 @@ let mode = 'solo',
   lanes = [],
   lastFrame = 0
 const samples = () => lanes.map((l) => l.game.snapshot())
+const touch = navigator.maxTouchPoints > 0
+// Use the initial position of every finger, including simultaneous touches.
+// A swipe over the divider must not trigger the other runner.
+race.addEventListener('pointerdown', (e) => {
+  if (phase !== 'run' || e.button !== 0 || e.target.closest('button, #sheet')) return
+  e.preventDefault()
+  const bounds = race.getBoundingClientRect()
+  const lane = lanes[e.clientX < bounds.left + bounds.width / 2 ? 0 : 1]
+  lane.game.jump()
+})
 function overlay(title, text, button) {
   sheet.hidden = false
   sheet.querySelector('h2').textContent = title
@@ -34,26 +44,31 @@ function openDuel() {
     const el = template.cloneNode(true)
     el.removeAttribute('id')
     el.className = 'track'
+    if (touch) el.dataset.hint = n === 1 ? '轻点左半屏跳跃' : '轻点右半屏跳跃'
     tracks.append(el)
     const game = createLane(el, n),
       out = document.createElement('output')
     el.append(out)
-    el.onpointerdown = (e) => {
-      e.preventDefault()
-      if (phase === 'run') game.jump()
-    }
-    return { game, el, out, n }
+    const label = touch ? n + 'P' : n === 1 ? '1P 空格' : '2P ↑'
+    return { game, el, out, label }
   })
   refresh()
-  overlay('双人屋顶赛', '1P 空格跳跃　·　2P ↑ 跳跃\n触屏各点自己的赛道，空中再按可二段跳。', '同时开跑')
+  overlay(
+    '双人屋顶赛',
+    '1P 点左半屏　·　2P 点右半屏\n两人可以同时跳，空中再点一次可二段跳。\n键盘　1P 空格　·　2P ↑',
+    '同时开跑',
+  )
 }
 function refresh() {
   const states = samples()
-  lanes.forEach(({ el, out, n }, i) => {
+  lanes.forEach(({ el, out, label }, i) => {
     const s = states[i],
       dead = s.state === 'end'
     el.classList.toggle('out', dead)
-    const text = `${n}P ${n === 1 ? '空格' : '↑'}　${s.meters} m　${s.stageName}　${dead ? '出局 · ' + s.cause : '◆'.repeat(s.energy) + '◇'.repeat(3 - s.energy)}`
+    const status = dead
+      ? '出局 · ' + s.cause
+      : s.stageName + '　' + '◆'.repeat(s.energy) + '◇'.repeat(3 - s.energy)
+    const text = `${label}　${s.meters} m\n${status}`
     if (out.textContent !== text) out.textContent = text
   })
   if (phase === 'run' && states.every((s) => s.state === 'end')) {
@@ -496,13 +511,15 @@ function createLane(root, player = 0) {
     if (roofs[0].b < d - px - 200) roofs.shift()
   }
   function resize() {
-    w = root.clientWidth || innerWidth
-    h = root.clientHeight || innerHeight
-    k = Math.min(h / 580, w / 580)
+    w = c.clientWidth || innerWidth
+    h = c.clientHeight || innerHeight
+    // Keep runners legible in tall half-width lanes, with room ahead for the next jump.
+    const narrow = player && h > 2 * w
+    k = Math.min(h / 580, w / (narrow ? 480 : 580))
     W = w / k
     H = h / k
     base = H * 0.76
-    px = W * 0.24
+    px = W * (narrow ? 0.2 : 0.24)
     scene = null
     // Preserve high-DPI edges on phones and bound the backing store near 4K.
     const scale = Math.min(devicePixelRatio, 3, Math.sqrt(8300000 / (w * h)))

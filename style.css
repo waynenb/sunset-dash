@@ -258,6 +258,8 @@ aside {
   display: flex;
   flex-direction: column;
   background: var(--ink);
+  touch-action: none;
+  -webkit-touch-callout: none;
 }
 nav {
   justify-content: space-between;
@@ -266,19 +268,25 @@ nav {
 }
 #hold {
   font-size: 12px;
+  min-height: 36px;
 }
 #tracks {
   display: grid;
   flex: 1;
   min-height: 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
   gap: 3px;
 }
 .track {
+  --player: #ff6848;
   position: relative;
   min-height: 0;
   overflow: hidden;
   cursor: pointer;
+}
+.track:nth-child(2) {
+  --player: var(--mint);
 }
 .track :is(header, section, footer, aside, #gear) {
   display: none;
@@ -290,14 +298,47 @@ nav {
   background: #201732ed;
   padding: 7px 10px;
   font: bold clamp(11px, 1.4vw, 16px) monospace;
-  border-left: 5px solid #ff6848;
+  border-left: 5px solid var(--player);
+  word-spacing: 0.15em;
   pointer-events: none;
 }
-.track:nth-child(2) output {
-  border-color: var(--mint);
+.track[data-hint]:not(.out)::after {
+  content: attr(data-hint);
+  position: absolute;
+  left: 50%;
+  bottom: max(5%, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: clamp(12px, 1.55vw, 17px);
+  font-weight: bold;
+  letter-spacing: 0.08em;
+  padding: 0.48em 1em;
+  background: #201732e6;
+  border-bottom: 3px solid var(--player);
+  border-radius: 0.5em;
 }
 .track.out canvas {
   filter: saturate(0.35);
+}
+/* Leave thumb space below the rooftops on tall touch screens. */
+@media (orientation: portrait) {
+  .track[data-hint] {
+    background: #161329;
+  }
+  .track[data-hint] canvas {
+    height: 79%;
+    mask-image: linear-gradient(black 85%, transparent);
+  }
+  .track[data-hint]:not(.out)::after {
+    bottom: 8%;
+    width: 82%;
+    padding: 1.2em 0;
+    text-align: center;
+    font-size: clamp(12px, 3.45vw, 20px);
+    border-radius: 0.8em;
+    background: #30233f;
+  }
 }
 #sheet {
   position: absolute;
@@ -335,10 +376,18 @@ nav {
   justify-content: center;
   font-size: clamp(12px, 1.5vw, 18px);
 }
-@media (orientation: portrait) {
-  #tracks {
-    grid-template-columns: 1fr;
-    grid-template-rows: repeat(2, minmax(0, 1fr));
+@media (max-width: 570px), (orientation: portrait) {
+  .track output {
+    right: 4%;
+    white-space: pre-line;
+    line-height: 1.65;
+    font-size: clamp(11px, 3.2vw, 14px);
+    padding: 5px 8px;
+    border-left-width: 4px;
+  }
+  .track output::first-line {
+    font-size: 1.2em;
+    color: var(--gold);
   }
 }
 @media (max-aspect-ratio: 1/1) {
